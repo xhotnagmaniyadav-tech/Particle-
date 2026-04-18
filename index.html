@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Air Painter</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <style>
+        body {
+            margin: 0;
+            background: #0a0a0a;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        #controls {
+            position: absolute;
+            top: 20px;
+            z-index: 10;
+            background: rgba(20, 20, 20, 0.8);
+            padding: 15px 25px;
+            border-radius: 50px;
+            display: flex;
+            gap: 20px;
+            align-items: center;
+            backdrop-filter: blur(10px);
+            border: 1px solid #444;
+        }
+
+        .input-group { display: flex; align-items: center; gap: 10px; }
+
+        #canvas-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            transform: scaleX(-1); /* Mirror effect */
+        }
+
+        #video_input {
+            display: none;
+        }
+
+        .status-pill {
+            position: absolute;
+            bottom: 20px;
+            padding: 8px 20px;
+            border-radius: 20px;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            background: #222;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="controls">
+        <div class="input-group">
+            <label>Neon Color</label>
+            <input type="color" id="colorPicker" value="#00f2ff">
+        </div>
+        <div class="input-group">
+            <label>Thickness</label>
+            <input type="range" id="thickness" min="2" max="30" value="8">
+        </div>
+        <div style="font-size: 0.8em; color: #aaa;">
+            ☝️ Draw | ✋ Erase | ✊ Pause
+        </div>
+    </div>
+
+    <div id="canvas-container">
+        <video id="video_input"></video>
+        <canvas id="paintCanvas"></canvas>
+    </div>
+
+    <div id="status" class="status-pill">Loading AI...</div>
+
+    <script>
+        const videoElement = document.getElementById('video_input');
+        const canvasElement = document.getElementById('paintCanvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const colorPicker = document.getElementById('colorPicker');
+        const thicknessSlider = document.getElementById('thickness');
+        const statusPill = document.getElementById('status');
+
+        let lastX = 0;
+        let lastY = 0;
+        let isDrawing = false;
+
+        function resize() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+            // Set canvas background to dark
+            canvasCtx.fillStyle = '#0a0a0a';
+            canvasCtx.fillRect(0, 0, canvasElement.width, canvasElement.height);
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function getGesture(landmarks) {
+            // Index finger tip (8) and mcp (5)
+            // Thumb tip (4), Middle tip (12), Ring tip (16), Pinky tip (20)
+            const indexUp = landmarks[8].y < landmarks[6].y;
+            const middleUp = landmarks[12].y < landmarks[10].y;
+            const ringUp = landmarks[16].y < landmarks[14].y;
+            const pinkyUp = landmarks[20].y < landmarks[18].y;
+
+            // Simple Logic:
+            // Open Palm: All fingers up
+            if (indexUp && middleUp && ringUp && pinkyUp) return 'ERASE';
+            // Index only: Draw
+            if (indexUp && !middleUp && !ringUp) return 'DRAW';
+            // Closed fist: All fingers down
+            if (!indexUp && !middleUp && !ringUp && !pinkyUp) return 'PAUSE';
+            
+            return 'NONE';
+        }
+
+        function onResults(results) {
+            if (!results.multiHandLandmarks) {
+                statusPill.innerText = "Hand not detected";
+                statusPill.style.color = "white";
+                isDrawing = false;
+                return;
+            }
+
+            for (const landmarks of results.multiHandLandmarks) {
+                const gesture = getGesture(landmarks);
+                const indexTip = landmarks[8];
+                const x = indexTip.x * canvasElement.width;
+                const y = indexTip.y * canvasElement.height;
+
+                if (gesture === 'ERASE') {
+                    statusPill.innerText = "Erasing...";
+                    statusPill.style.color = "#ff4444";
+                    canvasCtx.fillStyle = '#0a0a0a';
+                    canvasCtx.fillRect(0, 0, canvasElement.width, canvasElement.height);
+                    isDrawing = false;
+                } 
+                else if (gesture === 'DRAW') {
+                    statusPill.innerText = "Drawing Mode";
+                    statusPill.style.color = colorPicker.value;
+                    
+                    if (isDrawing) {
+                        canvasCtx.beginPath();
+                        canvasCtx.moveTo(lastX, lastY);
+                        canvasCtx.lineTo(x, y);
+                        
+                        // Neon styling
+                        canvasCtx.strokeStyle = colorPicker.value;
+                        canvasCtx.lineWidth = thicknessSlider.value;
+                        canvasCtx.lineCap = 'round';
+                        canvasCtx.shadowBlur = 15;
+                        canvasCtx.shadowColor = colorPicker.value;
+                        
+                        canvasCtx.stroke();
+                    }
+                    lastX = x;
+                    lastY = y;
+                    isDrawing = true;
+                } 
+                else if (gesture === 'PAUSE') {
+                    statusPill.innerText = "Paused";
+                    statusPill.style.color = "#ffff00";
+                    isDrawing = false;
+                }
+            }
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 1280,
+            height: 720
+        });
+        camera.start();
+    </script>
+</body>
+</html>
